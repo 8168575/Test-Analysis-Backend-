@@ -30,5 +30,5 @@ docker compose run --rm api ruff check app tests
 docker compose run --rm api mypy app
 ```
 
-See `docs/deployment.md` for Render, MongoDB Atlas, R2, Clerk, and Gemini configuration. Set
+See `docs/deployment.md` for Render, MongoDB Atlas, Cloudinary, Clerk, and Gemini configuration. Set
 `FRONTEND_ORIGINS` to the frontend URL after it is deployed.
