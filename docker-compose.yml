@@ -1,0 +1,43 @@
+services:
+  mongo:
+    image: mongo:8.0
+    restart: unless-stopped
+    ports: ["27017:27017"]
+    volumes: ["mongo_data:/data/db"]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    ports: ["6379:6379"]
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "64mb", "--maxmemory-policy", "noeviction"]
+    volumes: ["redis_data:/data"]
+  api:
+    build: ./apps/api
+    env_file: .env
+    environment:
+      MONGODB_URI: mongodb://mongo:27017
+      REDIS_URL: redis://redis:6379/0
+    ports: ["8000:8000"]
+    volumes: ["upload_data:/app/uploads"]
+    depends_on:
+      mongo: {condition: service_healthy}
+      redis: {condition: service_started}
+  worker:
+    build: ./apps/api
+    command: ["python", "-m", "app.worker"]
+    env_file: .env
+    environment:
+      MONGODB_URI: mongodb://mongo:27017
+      REDIS_URL: redis://redis:6379/0
+    volumes: ["upload_data:/app/uploads"]
+    depends_on:
+      mongo: {condition: service_healthy}
+      redis: {condition: service_started}
+volumes:
+  mongo_data:
+  redis_data:
+  upload_data:

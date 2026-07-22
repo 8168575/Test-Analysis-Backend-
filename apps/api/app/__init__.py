@@ -1,0 +1,1 @@
+"""Mock platform API."""
