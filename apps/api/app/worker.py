@@ -6,11 +6,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-import boto3  # type: ignore[import-untyped]
 from pymongo import AsyncMongoClient, ReturnDocument
 from pymongo.asynchronous.database import AsyncDatabase
 
 from app.config import Settings, get_settings
+from app.services.cloudinary_uploads import download_cloudinary_asset
 from app.services.extraction import extract_text, parse_questions
 from app.services.grading import grade_subjective
 
@@ -20,19 +20,18 @@ async def _download_upload(
 ) -> tuple[Path, tempfile.TemporaryDirectory[str] | None]:
     if upload.get("local_path"):
         return Path(upload["local_path"]), None
-    if not settings.r2_account_id:
-        raise RuntimeError("R2 is not configured and no local upload exists")
+    if upload.get("storage_provider") != "cloudinary":
+        raise RuntimeError("Cloudinary is not configured and no local upload exists")
+    asset_format = upload.get("cloudinary_format")
+    if not asset_format:
+        raise RuntimeError("Verified Cloudinary metadata is unavailable")
     temporary = tempfile.TemporaryDirectory(prefix="mockready-")
-    path = Path(temporary.name) / Path(upload["object_key"]).name
-    client = boto3.client(
-        "s3",
-        endpoint_url=f"https://{settings.r2_account_id}.r2.cloudflarestorage.com",
-        aws_access_key_id=settings.r2_access_key_id,
-        aws_secret_access_key=settings.r2_secret_access_key,
-        region_name="auto",
-    )
-    await asyncio.to_thread(
-        client.download_file, settings.r2_bucket, upload["object_key"], str(path)
+    path = Path(temporary.name) / f"{upload['id']}.{asset_format}"
+    await download_cloudinary_asset(
+        public_id=upload["cloudinary_public_id"],
+        asset_format=asset_format,
+        destination=path,
+        settings=settings,
     )
     return path, temporary
 

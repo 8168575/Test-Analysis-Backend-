@@ -12,11 +12,14 @@ Create a production Clerk application with email and Google enabled. Configure i
 and audience on Render, and set `AUTH_DISABLED=false`. Add the eventual frontend domain as an
 authorized party and set the same exact origin in `FRONTEND_ORIGINS`.
 
-## Cloudflare R2
+## Cloudinary
 
-Create a private bucket and an object read/write API token limited to that bucket. Add a CORS policy
-allowing `PUT`, `GET`, and `HEAD` only from the deployed frontend origin. Copy the account ID, access
-key, secret, and bucket name into both Render services.
+Create a free Cloudinary product environment and copy its cloud name, API key, and API secret into
+both Render services. The backend returns a signed browser upload target with a fixed private public
+ID and accepts completion for ten minutes; the API secret must never be sent to the frontend. The
+frontend must submit a `multipart/form-data` POST containing the returned `fields` plus the file,
+then call the completion endpoint. Completion verifies the private asset's ID, format, and exact
+size before OCR is queued.
 
 ## Gemini
 
@@ -26,8 +29,8 @@ grading remains retryable when quota is unavailable and low-confidence grades en
 ## Render
 
 Create a Blueprint from `render.yaml` and provide every variable marked `sync: false`. The API and
-worker must use the same Atlas database and R2 bucket. Set `FRONTEND_ORIGINS` after the frontend URL
-is available, then confirm `/api/v1/health/ready` returns `ready`.
+worker must use the same Atlas database and Cloudinary product environment. Set `FRONTEND_ORIGINS`
+after the frontend URL is available, then confirm `/api/v1/health/ready` returns `ready`.
 
 ## Backend smoke test
 

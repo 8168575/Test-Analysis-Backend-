@@ -1,18 +1,23 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, cast
 from uuid import uuid4
 
-import boto3  # type: ignore[import-untyped]
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
+from pymongo import ReturnDocument
 from pymongo.asynchronous.database import AsyncDatabase
 
 from app.auth import UserDep
 from app.config import Settings, get_settings
 from app.database import get_database
+from app.services.cloudinary_uploads import (
+    CloudinaryAssetError,
+    build_signed_upload,
+    verify_cloudinary_asset,
+)
 
 router = APIRouter(prefix="/uploads", tags=["uploads"])
 ALLOWED_TYPES = {"application/pdf": ".pdf", "image/png": ".png", "image/jpeg": ".jpg"}
@@ -35,49 +40,41 @@ async def presign_upload(
         raise HTTPException(status_code=415, detail="Only PDF, PNG and JPEG uploads are accepted")
     if payload.size > settings.max_upload_bytes:
         raise HTTPException(status_code=413, detail="Upload exceeds the configured size limit")
+    if settings.app_env == "production" and not settings.cloudinary_configured:
+        raise HTTPException(status_code=503, detail="Private upload storage is not configured")
     upload_id = f"upload-{uuid4().hex}"
-    object_key = f"quarantine/{user.id}/{upload_id}{ALLOWED_TYPES[payload.content_type]}"
+    public_id = f"quarantine/{user.id}/{upload_id}"
+    storage_provider = "cloudinary" if settings.cloudinary_configured else "local"
     now = datetime.now(UTC)
-    await db.uploads.insert_one(
-        {
-            "id": upload_id,
-            "owner_id": user.id,
-            "filename": payload.filename,
-            "content_type": payload.content_type,
-            "size": payload.size,
-            "object_key": object_key,
-            "status": "awaiting_upload",
-            "created_at": now,
-        }
-    )
-    if settings.r2_account_id and settings.r2_access_key_id and settings.r2_secret_access_key:
-        client = boto3.client(
-            "s3",
-            endpoint_url=f"https://{settings.r2_account_id}.r2.cloudflarestorage.com",
-            aws_access_key_id=settings.r2_access_key_id,
-            aws_secret_access_key=settings.r2_secret_access_key,
-            region_name="auto",
-        )
-        url = client.generate_presigned_url(
-            "put_object",
-            Params={
-                "Bucket": settings.r2_bucket,
-                "Key": object_key,
-                "ContentType": payload.content_type,
-            },
-            ExpiresIn=600,
-        )
+    upload_record = {
+        "id": upload_id,
+        "owner_id": user.id,
+        "filename": payload.filename,
+        "content_type": payload.content_type,
+        "size": payload.size,
+        "storage_provider": storage_provider,
+        "status": "awaiting_upload",
+        "created_at": now,
+    }
+    if storage_provider == "cloudinary":
+        upload_record["cloudinary_public_id"] = public_id
+    await db.uploads.insert_one(upload_record)
+    if storage_provider == "cloudinary":
+        target = build_signed_upload(public_id, settings)
         return {
             "id": upload_id,
-            "upload_url": url,
-            "method": "PUT",
-            "headers": {"Content-Type": payload.content_type},
+            "upload_url": target["upload_url"],
+            "method": "POST",
+            "headers": {},
+            "fields": target["fields"],
+            "expires_at": target["expires_at"],
         }
     return {
         "id": upload_id,
-        "upload_url": f"/uploads/local/{upload_id}",
+        "upload_url": f"{settings.api_prefix}/uploads/local/{upload_id}",
         "method": "POST",
         "headers": {},
+        "fields": {},
     }
 
 
@@ -92,6 +89,8 @@ async def local_upload(
     upload = await db.uploads.find_one({"id": upload_id, "owner_id": user.id}, {"_id": 0})
     if not upload or upload["status"] != "awaiting_upload":
         raise HTTPException(status_code=404, detail="Pending upload not found")
+    if upload.get("storage_provider") != "local" or settings.app_env == "production":
+        raise HTTPException(status_code=404, detail="Local uploads are disabled")
     data = await file.read(settings.max_upload_bytes + 1)
     if len(data) > settings.max_upload_bytes or len(data) != upload["size"]:
         raise HTTPException(status_code=422, detail="Uploaded size does not match the reservation")
@@ -110,14 +109,54 @@ async def complete_upload(
     upload_id: str,
     user: UserDep,
     db: Annotated[AsyncDatabase[Any], Depends(get_database)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> dict[str, str]:
     upload = await db.uploads.find_one({"id": upload_id, "owner_id": user.id}, {"_id": 0})
     if not upload:
         raise HTTPException(status_code=404, detail="Upload not found")
     if upload["status"] not in {"awaiting_upload", "uploaded"}:
         return {"id": upload_id, "status": upload["status"]}
+    created_at = upload["created_at"]
+    if created_at.tzinfo is None:
+        created_at = created_at.replace(tzinfo=UTC)
+    if upload.get("storage_provider") == "cloudinary" and datetime.now(UTC) > (
+        created_at + timedelta(minutes=10)
+    ):
+        raise HTTPException(status_code=410, detail="Upload reservation expired; request a new one")
+    asset_metadata: dict[str, Any] = {}
+    if upload.get("storage_provider") == "cloudinary":
+        try:
+            asset = await verify_cloudinary_asset(
+                public_id=upload["cloudinary_public_id"],
+                content_type=upload["content_type"],
+                expected_size=upload["size"],
+                settings=settings,
+            )
+        except CloudinaryAssetError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        asset_metadata = {
+            "cloudinary_asset_id": asset["asset_id"],
+            "cloudinary_format": asset["format"],
+            "cloudinary_version": asset["version"],
+        }
+    elif upload.get("storage_provider") != "local":
+        raise HTTPException(status_code=422, detail="Unsupported upload storage provider")
     now = datetime.now(UTC)
-    await db.uploads.update_one({"id": upload_id}, {"$set": {"status": "queued", "queued_at": now}})
+    claimed = await db.uploads.find_one_and_update(
+        {
+            "id": upload_id,
+            "owner_id": user.id,
+            "status": {"$in": ["awaiting_upload", "uploaded"]},
+        },
+        {"$set": {"status": "queued", "queued_at": now, **asset_metadata}},
+        return_document=ReturnDocument.AFTER,
+        projection={"_id": 0},
+    )
+    if not claimed:
+        current = await db.uploads.find_one({"id": upload_id, "owner_id": user.id}, {"_id": 0})
+        if not current:
+            raise HTTPException(status_code=404, detail="Upload not found")
+        return {"id": upload_id, "status": current["status"]}
     await db.jobs.insert_one(
         {
             "id": f"job-{uuid4().hex}",

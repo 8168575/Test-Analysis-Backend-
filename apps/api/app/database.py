@@ -60,10 +60,13 @@ async def ensure_indexes(db: AsyncDatabase[Any]) -> None:
     )
     await db.attempt_events.create_index([("attempt_id", ASCENDING), ("occurred_at", ASCENDING)])
     await db.publication_reviews.create_index([("mock_id", ASCENDING), ("created_at", DESCENDING)])
+    upload_indexes = await db.uploads.index_information()
+    if "object_key_1" in upload_indexes:
+        await db.uploads.drop_index("object_key_1")
     await db.uploads.create_indexes(
         [
             IndexModel([("owner_id", ASCENDING), ("created_at", DESCENDING)]),
-            IndexModel("object_key", unique=True),
+            IndexModel("cloudinary_public_id", unique=True, sparse=True),
         ]
     )
     await db.jobs.create_indexes(
