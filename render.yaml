@@ -25,6 +25,10 @@ services:
         sync: false
       - key: CLERK_AUDIENCE
         sync: false
+      - key: CLERK_SECRET_KEY
+        sync: false
+      - key: CLERK_API_URL
+        value: https://api.clerk.com
       - key: CLOUDINARY_CLOUD_NAME
         sync: false
       - key: CLOUDINARY_API_KEY

@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     clerk_issuer: str = ""
     clerk_jwks_url: str = ""
     clerk_audience: str = ""
+    clerk_secret_key: str = ""
+    clerk_api_url: str = "https://api.clerk.com"
     cloudinary_cloud_name: str = ""
     cloudinary_api_key: str = ""
     cloudinary_api_secret: str = ""
