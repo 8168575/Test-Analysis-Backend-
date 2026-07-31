@@ -9,8 +9,9 @@ the URI. Run `python migrations/001_initial.py` once before accepting production
 ## Clerk
 
 Create a production Clerk application with email and Google enabled. Configure its issuer, JWKS URL,
-and audience on Render, and set `AUTH_DISABLED=false`. Add the eventual frontend domain as an
-authorized party and set the same exact origin in `FRONTEND_ORIGINS`.
+audience, and a rotated server secret on Render, and set `AUTH_DISABLED=false`. Set `ADMIN_EMAILS`
+to the comma-separated emails that should receive reviewer/admin roles. Add the eventual frontend
+domain as an authorized party and set the same exact origin in `FRONTEND_ORIGINS`.
 
 ## Cloudinary
 

@@ -19,4 +19,8 @@ jobs:
       - run: pytest --cov=app --cov-report=term-missing
         working-directory: apps/api
       - uses: aquasecurity/trivy-action@master
-        with: {scan-type: fs, scan-ref: ., severity: HIGH,CRITICAL, exit-code: 1}
+        with:
+          scan-type: fs
+          scan-ref: .
+          severity: "HIGH,CRITICAL"
+          exit-code: 1
